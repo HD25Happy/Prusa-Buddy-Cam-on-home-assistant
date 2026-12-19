@@ -31,12 +31,14 @@ Leave it running (on a PC or a Raspberry Pi that stays on).
 """
 
 import datetime
+import hashlib
 import logging
 import math
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -72,6 +74,15 @@ KEEP_MINUTES = 0
 # Pick a long random topic name, subscribe to it in the app, and put it here.
 NTFY_TOPIC = ""
 
+# Optional: upload saved videos (failed / stopped prints) to Google Drive with
+# rclone (https://rclone.org). Run `rclone authorize "drive"` on a PC with a
+# browser, log in to Google, and paste the JSON it prints here.
+GDRIVE_TOKEN = ""
+GDRIVE_FOLDER = "Prusa recordings"
+GDRIVE_KEEP_LOCAL_COPY = False        # False = delete the video here once it is on Google Drive
+RCLONE = "rclone"
+RCLONE_CONFIG = Path(__file__).resolve().parent / "rclone.conf"
+
 OFFLINE_POLLS_BEFORE_SAVING = 20      # 20 x 3 s = 1 minute without answer -> save video
 FFMPEG = "ffmpeg"                     # or the full path to ffmpeg(.exe)
 
@@ -95,7 +106,11 @@ if HA_OPTIONS.exists():
     POST_ROLL_SECONDS = int(_o.get("post_roll_seconds", POST_ROLL_SECONDS))
     HA_NOTIFY_SERVICE = (_o.get("notify_service", "") or "").replace("notify.", "")
     NTFY_TOPIC = _o.get("ntfy_topic", "") or ""
+    GDRIVE_TOKEN = (_o.get("gdrive_token", "") or "").strip()
+    GDRIVE_FOLDER = (_o.get("gdrive_folder", "") or "").strip() or GDRIVE_FOLDER
+    GDRIVE_KEEP_LOCAL_COPY = bool(_o.get("gdrive_keep_local_copy", False))
     RECORDINGS_DIR = Path("/media/prusa_recorder")
+    RCLONE_CONFIG = Path("/data/rclone.conf")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 
 WORK_DIR = RECORDINGS_DIR / "_recording_now"
@@ -277,6 +292,99 @@ def empty_folder(folder: Path):
             shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
 
 
+# ----------------------------- Google Drive ---------------------------------
+
+class DriveUploader(threading.Thread):
+    """Sends everything in the saved folder to Google Drive in the background,
+    so a slow upload never holds up watching the printer. If an upload fails
+    (no internet, Google down) it is tried again later; nothing is deleted here
+    until rclone has confirmed the file is on Google Drive."""
+
+    RETRY_SECONDS = 600
+    MIN_AGE = "2m"       # skip files that are still being written
+
+    def __init__(self, folder: Path, remote: str = "gdrive"):
+        super().__init__(daemon=True, name="drive-upload")
+        self.folder = folder
+        self.dest = f"{remote}:{GDRIVE_FOLDER}"
+        self.wake = threading.Event()
+        # With "keep local copy" the files stay here, so remember what was sent.
+        self.done_list = RCLONE_CONFIG.parent / "uploaded_to_drive.txt"
+
+    @staticmethod
+    def setup():
+        """Write the rclone config. Returns True if Google Drive upload can be used."""
+        if not GDRIVE_TOKEN:
+            return False
+        if shutil.which(RCLONE) is None:
+            log.error("Google Drive upload is turned on, but rclone is not installed.")
+            return False
+        try:
+            token = json.loads(GDRIVE_TOKEN)
+            if "refresh_token" not in token:
+                raise ValueError("no refresh_token in it")
+        except Exception as e:
+            log.error("The Google Drive token is not valid (%s). Paste the whole {...} line "
+                      "that `rclone authorize \"drive\"` printed.", e)
+            return False
+        RCLONE_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        old = RCLONE_CONFIG.read_text() if RCLONE_CONFIG.exists() else ""
+        # rclone refreshes the token and writes it back to this file. Only
+        # overwrite it when a different token was pasted in the settings.
+        marker = "# source-token: " + hashlib.sha256(GDRIVE_TOKEN.encode()).hexdigest()[:16]
+        if marker not in old:
+            RCLONE_CONFIG.write_text(
+                f"{marker}\n[gdrive]\ntype = drive\nscope = drive\n"
+                f"token = {json.dumps(token)}\n")
+        return True
+
+    def trigger(self):
+        self.wake.set()
+
+    def pending(self):
+        if not self.folder.exists():
+            return []
+        cutoff = time.time() - 120
+        done = set(self.done_list.read_text().splitlines()) if self.done_list.exists() else set()
+        return sorted(p.name for p in self.folder.iterdir()
+                      if p.stat().st_mtime < cutoff and p.name not in done)
+
+    def upload_once(self):
+        before = self.pending()
+        if not before:
+            return
+        verb = "copy" if GDRIVE_KEEP_LOCAL_COPY else "move"
+        cmd = [RCLONE, verb, str(self.folder), self.dest, "--config", str(RCLONE_CONFIG),
+               "--min-age", self.MIN_AGE, "--retries", "3", "--low-level-retries", "10",
+               "--log-level", "ERROR"]
+        if verb == "move":
+            cmd.append("--delete-empty-src-dirs")
+        log.info("Uploading %d saved video(s) to Google Drive...", len(before))
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            log.warning("Google Drive upload failed, will try again in %d min: %s",
+                        self.RETRY_SECONDS // 60, (r.stderr or "").strip()[-500:])
+            return
+        if verb == "move":
+            self.folder.mkdir(parents=True, exist_ok=True)   # rclone may remove the empty folder
+        else:
+            with open(self.done_list, "a") as f:
+                f.write("".join(n + "\n" for n in before))
+        notify(f"Uploaded to Google Drive ({GDRIVE_FOLDER}): " + ", ".join(before))
+
+    def run(self):
+        log.info("Google Drive upload is on (folder: %s)", GDRIVE_FOLDER)
+        while True:
+            woke = self.wake.wait(self.RETRY_SECONDS)
+            self.wake.clear()
+            if woke:
+                time.sleep(130)   # let the new video pass the 2-minute age check
+            try:
+                self.upload_once()
+            except Exception as e:
+                log.warning("Google Drive upload error: %s", e)
+
+
 # --------------------------------- main -------------------------------------
 
 def main():
@@ -287,6 +395,11 @@ def main():
 
     printer = Printer()
     rec = Recorder(WORK_DIR)
+    uploader = None
+    if DriveUploader.setup():
+        uploader = DriveUploader(SAVED_DIR)
+        uploader.start()
+        uploader.trigger()   # send anything left over from before
 
     recording = False
     flagged = None
@@ -314,6 +427,8 @@ def main():
             out = rec.export(SAVED_DIR / f"{base}_{reason}.mp4")
             if out:
                 notify(f"Print problem ({reason}): {job}. Video saved: {out}")
+                if uploader:
+                    uploader.trigger()
         else:
             out = rec.export(LAST_OK_DIR / f"{base}.mp4")
             log.info("Print finished OK. Video kept until next print: %s", out)

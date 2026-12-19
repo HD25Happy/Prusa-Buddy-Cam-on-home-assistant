@@ -36,6 +36,8 @@ Add **Settings → Devices & services → Add integration → Generic Camera** w
 
 The Green has 32 GB, and HD video uses about 1–2 GB per hour. By default only the last 60 minutes before a problem are kept (`keep_minutes`).
 
+Saved videos can also be uploaded to Google Drive and removed from the box. See [Google Drive upload](prusa_recorder/DOCS.md#google-drive-upload).
+
 ## Status
 
 Tested with a simulated printer and a test video. Not yet tested with a real Prusa and Buddy3D camera.
