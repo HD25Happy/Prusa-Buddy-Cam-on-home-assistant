@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""
+Prusa print recorder
+====================
+
+Watches your Prusa printer through PrusaLink (on your local network) and
+records the Buddy3D camera while a print is running.
+
+  * Print starts          -> the recording from the last good print is deleted
+                             and a new recording starts.
+  * Print FINISHED fine   -> the video is kept in  recordings/last_print/
+                             and deleted automatically when the next print starts.
+  * Print STOPPED / ERROR -> the video is saved in  recordings/saved/
+  * Printer goes offline  -> (power loss, crash)   and is never deleted.
+  * Printer needed ATTENTION during the print (filament runout, crash
+    detection ...) -> the video is also saved, even if the print finished.
+
+Requirements
+------------
+  1. Python 3.8+          https://www.python.org/downloads/
+  2. ffmpeg on your PATH   https://ffmpeg.org/download.html
+                           (Windows: `winget install ffmpeg`,
+                            Raspberry Pi / Linux: `sudo apt install ffmpeg`)
+  3. The requests library: `pip install requests`
+  4. RTSP turned ON for the camera: Prusa app -> your printer -> Camera ->
+     cogwheel -> "RTSP stream on local network". Test it in VLC first:
+     Media -> Open Network Stream -> rtsp://CAMERA-IP/live
+
+Fill in the SETTINGS below, then run:   python prusa_print_recorder.py
+Leave it running (on a PC or a Raspberry Pi that stays on).
+"""
+
+import datetime
+import logging
+import math
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+try:
+    import requests
+    from requests.auth import HTTPDigestAuth
+except ImportError:
+    sys.exit("Missing library. Run:  pip install requests")
+
+# =============================== SETTINGS ===================================
+
+PRINTER_IP = "192.168.1.50"           # IP of the printer (shown on the printer: Settings > Network)
+
+# PrusaLink login. On MK4/Core One/XL/MINI the user is "maker" and the
+# password is shown on the printer under Settings > Network > PrusaLink.
+PRUSALINK_USER = "maker"
+PRUSALINK_PASSWORD = "PUT-PASSWORD-HERE"
+PRUSALINK_API_KEY = ""                # Only if your printer uses an API key instead. Leave "" otherwise.
+
+CAMERA_RTSP_URL = "rtsp://192.168.1.51/live"   # IP of the Buddy3D camera (see your router or the Prusa app)
+
+RECORDINGS_DIR = Path(__file__).resolve().parent / "recordings"
+
+POLL_SECONDS = 3            # how often to ask the printer for its state
+POST_ROLL_SECONDS = 15      # keep recording this long after an error / stop
+SEGMENT_SECONDS = 300       # video is recorded in 5-minute pieces (safe if anything crashes)
+
+# 0 = keep the whole print.  60 = only keep the last 60 minutes before the
+# error (saves a lot of disk space on long prints: HD video is ~1-2 GB per hour).
+KEEP_MINUTES = 0
+
+# Optional phone notification with the free ntfy app (https://ntfy.sh).
+# Pick a long random topic name, subscribe to it in the app, and put it here.
+NTFY_TOPIC = ""
+
+OFFLINE_POLLS_BEFORE_SAVING = 20      # 20 x 3 s = 1 minute without answer -> save video
+FFMPEG = "ffmpeg"                     # or the full path to ffmpeg(.exe)
+
+# ============================================================================
+
+# When running as a Home Assistant app, the settings come from the app's
+# Configuration page (/data/options.json) instead of the values above.
+import json
+import os
+
+HA_OPTIONS = Path("/data/options.json")
+HA_NOTIFY_SERVICE = ""
+if HA_OPTIONS.exists():
+    _o = json.loads(HA_OPTIONS.read_text())
+    PRINTER_IP = _o.get("printer_ip", PRINTER_IP)
+    PRUSALINK_USER = _o.get("prusalink_user", PRUSALINK_USER)
+    PRUSALINK_PASSWORD = _o.get("prusalink_password", PRUSALINK_PASSWORD)
+    PRUSALINK_API_KEY = _o.get("prusalink_api_key", "") or ""
+    CAMERA_RTSP_URL = _o.get("camera_rtsp_url", CAMERA_RTSP_URL)
+    KEEP_MINUTES = int(_o.get("keep_minutes", 60))
+    POST_ROLL_SECONDS = int(_o.get("post_roll_seconds", POST_ROLL_SECONDS))
+    HA_NOTIFY_SERVICE = (_o.get("notify_service", "") or "").replace("notify.", "")
+    NTFY_TOPIC = _o.get("ntfy_topic", "") or ""
+    RECORDINGS_DIR = Path("/media/prusa_recorder")
+SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+
+WORK_DIR = RECORDINGS_DIR / "_recording_now"
+LAST_OK_DIR = RECORDINGS_DIR / "last_print"
+SAVED_DIR = RECORDINGS_DIR / "saved"
+
+ACTIVE_STATES = {"PRINTING", "PAUSED", "ATTENTION", "BUSY"}
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+log = logging.getLogger("recorder")
+
+
+# ------------------------------- printer ------------------------------------
+
+class Printer:
+    def __init__(self):
+        self.s = requests.Session()
+        if PRUSALINK_API_KEY:
+            self.s.headers["X-Api-Key"] = PRUSALINK_API_KEY
+        else:
+            self.s.auth = HTTPDigestAuth(PRUSALINK_USER, PRUSALINK_PASSWORD)
+        self.base = f"http://{PRINTER_IP}/api/v1"
+        self._warned_auth = False
+
+    def state(self):
+        """Return the printer state as a string (PRINTING, FINISHED, ...) or None if unreachable."""
+        try:
+            r = self.s.get(f"{self.base}/status", timeout=5)
+            if r.status_code == 401:
+                if not self._warned_auth:
+                    log.error("PrusaLink says wrong password / API key (401). Check SETTINGS.")
+                    self._warned_auth = True
+                return None
+            r.raise_for_status()
+            return str(r.json()["printer"]["state"]).upper()
+        except Exception as e:
+            log.debug("status failed: %s", e)
+            return None
+
+    def job_name(self):
+        try:
+            r = self.s.get(f"{self.base}/job", timeout=5)
+            if r.status_code != 200:
+                return ""
+            f = r.json().get("file", {}) or {}
+            name = f.get("display_name") or f.get("name") or ""
+            return re.sub(r"\.(b?gcode|bgc)$", "", name, flags=re.I)
+        except Exception:
+            return ""
+
+
+# ------------------------------- recorder -----------------------------------
+
+class Recorder:
+    def __init__(self, work_dir: Path):
+        self.work = work_dir
+        self.proc = None
+        self.last_start = 0.0
+        self.ffmpeg_log = RECORDINGS_DIR / "ffmpeg.log"
+
+    def segments(self):
+        return sorted(p for p in self.work.glob("seg_*.ts") if p.stat().st_size > 0)
+
+    def start(self):
+        self.work.mkdir(parents=True, exist_ok=True)
+        cmd = [FFMPEG, "-hide_banner", "-loglevel", "warning", "-nostdin"]
+        if CAMERA_RTSP_URL.lower().startswith("rtsp"):
+            cmd += ["-rtsp_transport", "tcp"]
+        cmd += [
+            "-i", CAMERA_RTSP_URL,
+            "-map", "0:v", "-c", "copy",
+            "-f", "segment", "-segment_time", str(SEGMENT_SECONDS),
+            "-segment_format", "mpegts", "-reset_timestamps", "1",
+            str(self.work / f"seg_{time.strftime('%Y%m%d_%H%M%S')}_%05d.ts"),
+        ]
+        # -nostdin: we stop ffmpeg with a signal/terminate instead of 'q'
+        logf = open(self.ffmpeg_log, "ab")
+        self.proc = subprocess.Popen(cmd, stdout=logf, stderr=logf)
+        self.last_start = time.time()
+        log.info("Camera recording started")
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def stop(self):
+        if self.running():
+            self.proc.terminate()          # ffmpeg closes the current piece cleanly
+            try:
+                self.proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.proc = None
+
+    def keep_alive(self):
+        """Restart ffmpeg if it died or stopped writing (camera Wi-Fi drop etc.)."""
+        if time.time() - self.last_start < 20:
+            return
+        if not self.running():
+            log.warning("Camera recording stopped - restarting (see recordings/ffmpeg.log)")
+            self.start()
+            return
+        segs = self.segments()
+        newest = segs[-1].stat().st_mtime if segs else self.last_start
+        if time.time() - newest > 60:
+            log.warning("No video data for 60 s - restarting camera recording")
+            self.stop()
+            self.start()
+
+    def prune(self):
+        if KEEP_MINUTES <= 0:
+            return
+        keep = math.ceil(KEEP_MINUTES * 60 / SEGMENT_SECONDS) + 1
+        segs = self.segments()
+        for p in segs[:-keep]:
+            p.unlink(missing_ok=True)
+
+    def export(self, dest: Path):
+        """Join all pieces into one .mp4. Returns the path that was written."""
+        segs = self.segments()
+        if not segs:
+            log.warning("No video was recorded (is the camera reachable?)")
+            return None
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        listfile = self.work / "list.txt"
+        listfile.write_text("".join("file '%s'\n" % p.as_posix().replace("'", r"'\''") for p in segs))
+        cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+               "-f", "concat", "-safe", "0", "-i", str(listfile),
+               "-c", "copy", "-movflags", "+faststart", str(dest)]
+        ok = subprocess.run(cmd).returncode == 0 and dest.exists() and dest.stat().st_size > 0
+        if ok:
+            return dest
+        # Fallback: keep the raw pieces (they play in VLC)
+        folder = dest.with_suffix("")
+        folder.mkdir(parents=True, exist_ok=True)
+        for p in segs:
+            shutil.move(str(p), folder / p.name)
+        log.warning("Could not join the video, kept the pieces in %s", folder)
+        return folder
+
+    def clear(self):
+        if self.work.exists():
+            shutil.rmtree(self.work, ignore_errors=True)
+
+
+# -------------------------------- helpers -----------------------------------
+
+def ha_call(domain, service, data):
+    r = requests.post(f"http://supervisor/core/api/services/{domain}/{service}",
+                      headers={"Authorization": f"Bearer {SUPERVISOR_TOKEN}"},
+                      json=data, timeout=10)
+    r.raise_for_status()
+
+
+def notify(msg):
+    log.info(msg)
+    if SUPERVISOR_TOKEN:
+        try:  # shows up under Notifications in the Home Assistant sidebar
+            ha_call("persistent_notification", "create",
+                    {"title": "Prusa printer", "message": msg, "notification_id": "prusa_recorder"})
+            if HA_NOTIFY_SERVICE:   # e.g. mobile_app_your_phone -> push to the HA phone app
+                ha_call("notify", HA_NOTIFY_SERVICE, {"title": "Prusa printer", "message": msg})
+        except Exception as e:
+            log.warning("Home Assistant notification failed: %s", e)
+    if NTFY_TOPIC:
+        try:
+            requests.post(f"https://ntfy.sh/{NTFY_TOPIC}", data=msg.encode("utf-8"),
+                          headers={"Title": "Prusa printer"}, timeout=10)
+        except Exception as e:
+            log.warning("Notification failed: %s", e)
+
+
+def safe(name):
+    return re.sub(r"[^A-Za-z0-9._ -]+", "_", name).strip()[:60] or "print"
+
+
+def empty_folder(folder: Path):
+    if folder.exists():
+        for p in folder.iterdir():
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+
+
+# --------------------------------- main -------------------------------------
+
+def main():
+    if shutil.which(FFMPEG) is None and not Path(FFMPEG).exists():
+        sys.exit("ffmpeg was not found. Install it and/or set FFMPEG in the settings.")
+    for d in (RECORDINGS_DIR, LAST_OK_DIR, SAVED_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+
+    printer = Printer()
+    rec = Recorder(WORK_DIR)
+
+    recording = False
+    flagged = None
+    job = ""
+    started = None
+    offline = 0
+    last_state = None
+
+    def begin():
+        nonlocal recording, flagged, job, started
+        empty_folder(LAST_OK_DIR)          # previous good print is not needed any more
+        rec.clear()
+        job = printer.job_name()
+        started = datetime.datetime.now()
+        flagged = None
+        rec.start()
+        recording = True
+        log.info("Print started: %s", job or "(unknown file)")
+
+    def finish(reason, save):
+        nonlocal recording
+        rec.stop()
+        base = f"{started:%Y-%m-%d_%H-%M}_{safe(job)}"
+        if save:
+            out = rec.export(SAVED_DIR / f"{base}_{reason}.mp4")
+            if out:
+                notify(f"Print problem ({reason}): {job}. Video saved: {out}")
+        else:
+            out = rec.export(LAST_OK_DIR / f"{base}.mp4")
+            log.info("Print finished OK. Video kept until next print: %s", out)
+        rec.clear()
+        recording = False
+
+    # Leftovers from a previous run (recorder was closed / PC restarted)
+    state = printer.state()
+    if rec.segments():
+        if state in ACTIVE_STATES:
+            log.info("Continuing the recording of the print in progress")
+            started, job = datetime.datetime.now(), printer.job_name()
+            rec.start()
+            recording = True
+        else:
+            started, job = datetime.datetime.now(), "unknown"
+            finish("RECORDER_INTERRUPTED", save=True)
+
+    log.info("Watching printer %s  (Ctrl+C to quit)", PRINTER_IP)
+    try:
+        while True:
+            state = printer.state()
+
+            if state is None:
+                offline += 1
+                if offline == 3:
+                    log.warning("Printer not answering...")
+                if recording and offline >= OFFLINE_POLLS_BEFORE_SAVING:
+                    finish("PRINTER_OFFLINE", save=True)
+                time.sleep(POLL_SECONDS)
+                continue
+            if offline >= 3:
+                log.info("Printer is back")
+            offline = 0
+
+            if state != last_state:
+                log.info("Printer state: %s", state)
+                last_state = state
+
+            if not recording:
+                if state == "PRINTING":
+                    begin()
+            else:
+                if state == "ATTENTION" and not flagged:
+                    flagged = "ATTENTION"
+                    notify("Printer needs attention - recording continues")
+
+                if state in ("ERROR", "STOPPED"):
+                    time.sleep(POST_ROLL_SECONDS)
+                    finish(state, save=True)
+                elif state == "FINISHED":
+                    finish(flagged or "OK", save=bool(flagged))
+                elif state in ACTIVE_STATES:
+                    rec.keep_alive()
+                    rec.prune()
+                else:  # IDLE / READY without FINISHED -> something odd happened
+                    finish("ENDED_UNEXPECTEDLY", save=True)
+
+            time.sleep(POLL_SECONDS)
+    except KeyboardInterrupt:
+        log.info("Quitting. If a print is running, the recording continues when you start me again.")
+        rec.stop()
+
+
+if __name__ == "__main__":
+    main()

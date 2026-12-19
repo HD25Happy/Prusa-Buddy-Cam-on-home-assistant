@@ -1,0 +1,34 @@
+name: Prusa Print Recorder
+version: "1.0.0"
+slug: prusa_recorder
+description: Records the Buddy3D camera during prints and keeps the video when a print fails or is stopped.
+arch:
+  - aarch64
+  - amd64
+startup: application
+boot: auto
+init: false
+homeassistant_api: true
+map:
+  - type: media
+    read_only: false
+options:
+  printer_ip: "192.168.1.50"
+  prusalink_user: "maker"
+  prusalink_password: ""
+  prusalink_api_key: ""
+  camera_rtsp_url: "rtsp://192.168.1.51/live"
+  keep_minutes: 60
+  post_roll_seconds: 15
+  notify_service: ""
+  ntfy_topic: ""
+schema:
+  printer_ip: str
+  prusalink_user: str
+  prusalink_password: password
+  prusalink_api_key: "password?"
+  camera_rtsp_url: str
+  keep_minutes: "int(0,)"
+  post_roll_seconds: "int(0,300)"
+  notify_service: "str?"
+  ntfy_topic: "str?"
