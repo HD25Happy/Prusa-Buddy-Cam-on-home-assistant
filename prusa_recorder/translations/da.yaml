@@ -26,6 +26,12 @@ configuration:
   ntfy_topic:
     name: ntfy-emne (valgfri)
     description: Et emnenavn fra den gratis ntfy-app til beskeder uden for Home Assistant. Lad den være tom, hvis du ikke bruger ntfy.
+  create_dashboard:
+    name: Lav et printer-dashboard
+    description: Tilføjer et "Prusa printer"-dashboard i sidepanelet, der ligner printerens skærm, med kameraet live. Kræver PrusaLink-integrationen. Når du selv retter i dashboardet, lader appen det være.
+  dashboard_camera:
+    name: Kamera til dashboardet (valgfri)
+    description: For eksempel camera.prusa_camera. Lad den være tom for at bruge det første Generic Camera.
   gdrive_token:
     name: Google Drive-token (valgfri)
     description: Slår upload til Google Drive til. Indsæt hele linjen {"access_token":...} som rclone authorize "drive" skrev. Lad den være tom for ikke at uploade.

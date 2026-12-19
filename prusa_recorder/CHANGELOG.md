@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.0
+- New "Prusa printer" dashboard that looks like the printer screen, with the live camera next to it. Needs the PrusaLink integration.
+
 ## 1.2.1
 - Help text for every setting on the Configuration tab (English and Danish).
 

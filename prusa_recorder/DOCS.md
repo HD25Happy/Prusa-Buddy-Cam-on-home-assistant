@@ -21,6 +21,8 @@ Saved videos are in **Media → My media → prusa_recorder → saved**.
 | `post_roll_seconds` | How long to keep recording after a problem. |
 | `notify_service` | Optional, for example `mobile_app_your_phone` for push alerts. |
 | `ntfy_topic` | Optional ntfy.sh topic for alerts. |
+| `create_dashboard` | On (default): adds a "Prusa printer" dashboard to the sidebar. |
+| `dashboard_camera` | Optional. The camera to show on the dashboard, for example `camera.prusa_camera`. Empty uses the first Generic Camera. |
 | `gdrive_token` | Optional. Turns on upload of saved videos to Google Drive (see below). |
 | `gdrive_client_id` | Optional. Your own Google client ID (see below). |
 | `gdrive_client_secret` | Optional. The secret that goes with `gdrive_client_id`. |
@@ -28,6 +30,17 @@ Saved videos are in **Media → My media → prusa_recorder → saved**.
 | `gdrive_keep_local_copy` | Off (default): the video is deleted from Home Assistant once it is on Google Drive. On: it is kept in both places. |
 
 Turn on RTSP for the camera first: Prusa app → your printer → Camera → cogwheel → "RTSP stream on local network".
+
+## Printer dashboard
+
+The app adds a **Prusa printer** dashboard to the Home Assistant sidebar. It looks like the printer screen: status, a picture of the model, progress, time left, temperatures, material and speed, with pause, resume and cancel buttons. The live camera is shown next to it.
+
+It needs two things in Home Assistant, under **Settings → Devices & services → Add integration**:
+
+1. **PrusaLink**: the printer IP, user `maker` and the PrusaLink password.
+2. **Generic Camera**: stream source `rtsp://CAMERA-IP/live`, RTSP transport **TCP**.
+
+The dashboard shows up within 5 minutes after you add them. If you edit the dashboard yourself, the app leaves it alone from then on. To get the app's version back, delete the dashboard and restart the app.
 
 ## Google Drive upload
 

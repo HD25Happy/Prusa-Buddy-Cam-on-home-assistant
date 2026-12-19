@@ -26,6 +26,12 @@ configuration:
   ntfy_topic:
     name: ntfy topic (optional)
     description: A topic name from the free ntfy app, for alerts outside Home Assistant. Leave empty if you don't use ntfy.
+  create_dashboard:
+    name: Make a printer dashboard
+    description: Adds a "Prusa printer" dashboard to the sidebar that looks like the printer screen, with the live camera. Needs the PrusaLink integration. Once you edit the dashboard yourself, the app leaves it alone.
+  dashboard_camera:
+    name: Camera for the dashboard (optional)
+    description: For example camera.prusa_camera. Leave empty to use the first Generic Camera.
   gdrive_token:
     name: Google Drive token (optional)
     description: Turns on upload to Google Drive. Paste the whole {"access_token":...} line that rclone authorize "drive" printed. Leave empty to not upload.

@@ -28,6 +28,10 @@ This works when the repository is public.
 
 See [prusa_recorder/DOCS.md](prusa_recorder/DOCS.md) for all options.
 
+## Printer dashboard
+
+The app adds a **Prusa printer** dashboard that looks like the printer screen, with the live camera next to it. It needs the PrusaLink and Generic Camera integrations. See [Printer dashboard](prusa_recorder/DOCS.md#printer-dashboard).
+
 ## See the camera in Home Assistant
 
 Add **Settings → Devices & services → Add integration → Generic Camera** with stream source `rtsp://CAMERA-IP/live` and RTSP transport **TCP**, then put a Picture glance or Camera card on a dashboard.

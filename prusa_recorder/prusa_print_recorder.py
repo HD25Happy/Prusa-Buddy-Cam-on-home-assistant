@@ -99,6 +99,8 @@ import os
 
 HA_OPTIONS = Path("/data/options.json")
 HA_NOTIFY_SERVICE = ""
+CREATE_DASHBOARD = False
+DASHBOARD_CAMERA = ""
 if HA_OPTIONS.exists():
     _o = json.loads(HA_OPTIONS.read_text())
     PRINTER_IP = _o.get("printer_ip", PRINTER_IP)
@@ -113,6 +115,8 @@ if HA_OPTIONS.exists():
     GDRIVE_TOKEN = (_o.get("gdrive_token", "") or "").strip()
     GDRIVE_CLIENT_ID = (_o.get("gdrive_client_id", "") or "").strip()
     GDRIVE_CLIENT_SECRET = (_o.get("gdrive_client_secret", "") or "").strip()
+    CREATE_DASHBOARD = bool(_o.get("create_dashboard", True))
+    DASHBOARD_CAMERA = (_o.get("dashboard_camera", "") or "").strip()
     GDRIVE_FOLDER = (_o.get("gdrive_folder", "") or "").strip() or GDRIVE_FOLDER
     GDRIVE_KEEP_LOCAL_COPY = bool(_o.get("gdrive_keep_local_copy", False))
     RECORDINGS_DIR = Path("/media/prusa_recorder")
@@ -410,6 +414,12 @@ def main():
         uploader = DriveUploader(SAVED_DIR)
         uploader.start()
         uploader.trigger()   # send anything left over from before
+    if CREATE_DASHBOARD and SUPERVISOR_TOKEN:
+        try:
+            from printer_dashboard import DashboardThread
+            DashboardThread(SUPERVISOR_TOKEN, Path("/data/dashboard_hash"), DASHBOARD_CAMERA).start()
+        except Exception as e:
+            log.warning("Dashboard could not start: %s", e)
 
     recording = False
     flagged = None
