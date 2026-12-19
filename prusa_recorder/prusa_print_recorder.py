@@ -78,6 +78,10 @@ NTFY_TOPIC = ""
 # rclone (https://rclone.org). Run `rclone authorize "drive"` on a PC with a
 # browser, log in to Google, and paste the JSON it prints here.
 GDRIVE_TOKEN = ""
+# Your own Google client ID/secret, if you made one (see DOCS.md). Must be the
+# same ones you gave to `rclone authorize "drive" "id" "secret"`.
+GDRIVE_CLIENT_ID = ""
+GDRIVE_CLIENT_SECRET = ""
 GDRIVE_FOLDER = "Prusa recordings"
 GDRIVE_KEEP_LOCAL_COPY = False        # False = delete the video here once it is on Google Drive
 RCLONE = "rclone"
@@ -107,6 +111,8 @@ if HA_OPTIONS.exists():
     HA_NOTIFY_SERVICE = (_o.get("notify_service", "") or "").replace("notify.", "")
     NTFY_TOPIC = _o.get("ntfy_topic", "") or ""
     GDRIVE_TOKEN = (_o.get("gdrive_token", "") or "").strip()
+    GDRIVE_CLIENT_ID = (_o.get("gdrive_client_id", "") or "").strip()
+    GDRIVE_CLIENT_SECRET = (_o.get("gdrive_client_secret", "") or "").strip()
     GDRIVE_FOLDER = (_o.get("gdrive_folder", "") or "").strip() or GDRIVE_FOLDER
     GDRIVE_KEEP_LOCAL_COPY = bool(_o.get("gdrive_keep_local_copy", False))
     RECORDINGS_DIR = Path("/media/prusa_recorder")
@@ -331,10 +337,14 @@ class DriveUploader(threading.Thread):
         old = RCLONE_CONFIG.read_text() if RCLONE_CONFIG.exists() else ""
         # rclone refreshes the token and writes it back to this file. Only
         # overwrite it when a different token was pasted in the settings.
-        marker = "# source-token: " + hashlib.sha256(GDRIVE_TOKEN.encode()).hexdigest()[:16]
+        marker = "# source-token: " + hashlib.sha256(
+            (GDRIVE_TOKEN + GDRIVE_CLIENT_ID + GDRIVE_CLIENT_SECRET).encode()).hexdigest()[:16]
         if marker not in old:
+            client = ""
+            if GDRIVE_CLIENT_ID:
+                client = f"client_id = {GDRIVE_CLIENT_ID}\nclient_secret = {GDRIVE_CLIENT_SECRET}\n"
             RCLONE_CONFIG.write_text(
-                f"{marker}\n[gdrive]\ntype = drive\nscope = drive\n"
+                f"{marker}\n[gdrive]\ntype = drive\nscope = drive\n{client}"
                 f"token = {json.dumps(token)}\n")
         return True
 

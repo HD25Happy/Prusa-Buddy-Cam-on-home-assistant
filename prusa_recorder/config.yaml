@@ -1,5 +1,5 @@
 name: Prusa Print Recorder
-version: "1.1.0"
+version: "1.2.0"
 slug: prusa_recorder
 description: Records the Buddy3D camera during prints and keeps the video when a print fails or is stopped.
 arch:
@@ -23,6 +23,8 @@ options:
   notify_service: ""
   ntfy_topic: ""
   gdrive_token: ""
+  gdrive_client_id: ""
+  gdrive_client_secret: ""
   gdrive_folder: "Prusa recordings"
   gdrive_keep_local_copy: false
 schema:
@@ -36,5 +38,7 @@ schema:
   notify_service: "str?"
   ntfy_topic: "str?"
   gdrive_token: "password?"
+  gdrive_client_id: "str?"
+  gdrive_client_secret: "password?"
   gdrive_folder: "str?"
   gdrive_keep_local_copy: bool

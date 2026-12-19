@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.0
+- Google Drive: support your own Google client ID and secret (`gdrive_client_id`, `gdrive_client_secret`).
+
 ## 1.1.0
 - Upload saved videos (failed or stopped prints) to Google Drive and delete them from Home Assistant afterwards.
 

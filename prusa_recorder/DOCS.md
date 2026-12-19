@@ -22,6 +22,8 @@ Saved videos are in **Media → My media → prusa_recorder → saved**.
 | `notify_service` | Optional, for example `mobile_app_your_phone` for push alerts. |
 | `ntfy_topic` | Optional ntfy.sh topic for alerts. |
 | `gdrive_token` | Optional. Turns on upload of saved videos to Google Drive (see below). |
+| `gdrive_client_id` | Optional. Your own Google client ID (see below). |
+| `gdrive_client_secret` | Optional. The secret that goes with `gdrive_client_id`. |
 | `gdrive_folder` | The Google Drive folder the videos go into. Default `Prusa recordings`. |
 | `gdrive_keep_local_copy` | Off (default): the video is deleted from Home Assistant once it is on Google Drive. On: it is kept in both places. |
 
@@ -41,3 +43,18 @@ To connect your Google account:
 4. Paste it into `gdrive_token` in the app's Configuration tab, save, and restart the app.
 
 The log should say "Google Drive upload is on". The upload starts about 2 minutes after the video is saved, and you get a notification when it's done. If the upload fails (for example no internet), the video stays on Home Assistant and the app tries again every 10 minutes.
+
+### If Google says "rate_limit_exceeded" (Error 403)
+
+rclone's built-in Google login is shared by everyone who uses rclone, and Google sometimes blocks it for a while. Making your own free Google login for rclone fixes that. It takes about 10 minutes:
+
+1. Go to https://console.cloud.google.com/ and log in. Create a new project (any name, for example "Prusa recorder").
+2. Open **APIs & Services → Library**, search for **Google Drive API** and click **Enable**.
+3. Open **Google Auth Platform** (also called **OAuth consent screen**) and click **Get started**. Give it any app name, pick your own email, choose **External** as the audience, and finish.
+4. Under **Audience**, click **Publish app** and confirm. If you skip this, Google stops the login after 7 days and uploads stop.
+5. Under **Clients**, click **Create client**, choose **Desktop app**, and create it. Copy the **Client ID** and **Client secret**.
+6. In the rclone folder on your PC, run (with your own ID and secret):
+   - Windows (PowerShell): `.\rclone authorize "drive" "CLIENT-ID" "CLIENT-SECRET"`
+   - Mac or Linux: `./rclone authorize "drive" "CLIENT-ID" "CLIENT-SECRET"`
+7. Google may warn that the app isn't verified. That's your own app, so click **Advanced → Go to (your app name)** and allow access.
+8. In the app's Configuration tab, paste the `{"access_token": ...}` line into `gdrive_token`, and the ID and secret into `gdrive_client_id` and `gdrive_client_secret`. Save and restart the app.
