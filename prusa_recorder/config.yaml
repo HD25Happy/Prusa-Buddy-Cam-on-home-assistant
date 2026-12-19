@@ -1,5 +1,5 @@
 name: Prusa Print Recorder
-version: "1.3.0"
+version: "1.4.0"
 slug: prusa_recorder
 description: Records the Buddy3D camera during prints and keeps the video when a print fails or is stopped.
 arch:
@@ -29,6 +29,8 @@ options:
   gdrive_client_secret: ""
   gdrive_folder: "Prusa recordings"
   gdrive_keep_local_copy: false
+  gdrive_all_prints: true
+  clip_minutes: 60
 schema:
   printer_ip: str
   prusalink_user: str
@@ -46,3 +48,5 @@ schema:
   gdrive_client_secret: "password?"
   gdrive_folder: "str?"
   gdrive_keep_local_copy: bool
+  gdrive_all_prints: bool
+  clip_minutes: "int(5,240)"

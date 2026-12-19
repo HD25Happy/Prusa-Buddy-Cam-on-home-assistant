@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.0
+- Every print can go to Google Drive in 1-hour clips (`gdrive_all_prints`, `clip_minutes`), each uploaded as soon as it's done, in a folder per print named after the print and its start time.
+
 ## 1.3.0
 - New "Prusa printer" dashboard that looks like the printer screen, with the live camera next to it. Needs the PrusaLink integration.
 

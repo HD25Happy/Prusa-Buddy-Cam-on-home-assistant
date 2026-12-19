@@ -47,3 +47,9 @@ configuration:
   gdrive_keep_local_copy:
     name: Keep a copy on Home Assistant
     description: Off deletes the video from Home Assistant once it is on Google Drive. On keeps it in both places.
+  gdrive_all_prints:
+    name: Send every print to Google Drive
+    description: On sends every print to Google Drive, from start to end, as clips (see clip length) in a folder named after the print and its start time. Each clip is uploaded as soon as it's done. Off sends only failed or stopped prints.
+  clip_minutes:
+    name: Clip length in minutes
+    description: How long each clip is when every print goes to Google Drive. 60 = 1-hour clips.

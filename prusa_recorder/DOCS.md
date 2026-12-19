@@ -27,6 +27,8 @@ Saved videos are in **Media → My media → prusa_recorder → saved**.
 | `gdrive_client_id` | Optional. Your own Google client ID (see below). |
 | `gdrive_client_secret` | Optional. The secret that goes with `gdrive_client_id`. |
 | `gdrive_folder` | The Google Drive folder the videos go into. Default `Prusa recordings`. |
+| `gdrive_all_prints` | On (default): every print goes to Google Drive as clips, in a folder per print. Off: only failed or stopped prints. |
+| `clip_minutes` | Clip length when every print goes to Google Drive. Default 60. |
 | `gdrive_keep_local_copy` | Off (default): the video is deleted from Home Assistant once it is on Google Drive. On: it is kept in both places. |
 
 Turn on RTSP for the camera first: Prusa app → your printer → Camera → cogwheel → "RTSP stream on local network".
@@ -44,7 +46,19 @@ The dashboard shows up within 5 minutes after you add them. If you edit the dash
 
 ## Google Drive upload
 
-When a print fails or is stopped, the saved video is uploaded to Google Drive and then deleted from Home Assistant, so the box doesn't fill up. Good prints are never uploaded.
+With `gdrive_all_prints` on (the default), every print goes to Google Drive from start to end in 1-hour clips. Each clip is uploaded as soon as it's done and then deleted from Home Assistant, so the box doesn't fill up. Each print gets its own folder:
+
+```
+Prusa recordings/
+  Benchy_0.4n_PLA - 2026-12-19 14.05/
+    01 - 14.05.mp4
+    02 - 15.05.mp4
+    03 - 16.05.mp4
+```
+
+If the print fails or is stopped, the last clip's name ends with the reason, for example `03 - 16.05 - STOPPED.mp4`, and you get a notification.
+
+With `gdrive_all_prints` off, only failed or stopped prints are uploaded, as one video.
 
 To connect your Google account:
 

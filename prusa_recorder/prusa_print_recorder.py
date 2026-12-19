@@ -84,6 +84,10 @@ GDRIVE_CLIENT_ID = ""
 GDRIVE_CLIENT_SECRET = ""
 GDRIVE_FOLDER = "Prusa recordings"
 GDRIVE_KEEP_LOCAL_COPY = False        # False = delete the video here once it is on Google Drive
+# Send EVERY print to Google Drive as clips of CLIP_MINUTES, each uploaded as
+# soon as it is done, into a folder per print: "<print name> - <start time>".
+GDRIVE_ALL_PRINTS = False
+CLIP_MINUTES = 60
 RCLONE = "rclone"
 RCLONE_CONFIG = Path(__file__).resolve().parent / "rclone.conf"
 
@@ -119,6 +123,8 @@ if HA_OPTIONS.exists():
     DASHBOARD_CAMERA = (_o.get("dashboard_camera", "") or "").strip()
     GDRIVE_FOLDER = (_o.get("gdrive_folder", "") or "").strip() or GDRIVE_FOLDER
     GDRIVE_KEEP_LOCAL_COPY = bool(_o.get("gdrive_keep_local_copy", False))
+    GDRIVE_ALL_PRINTS = bool(_o.get("gdrive_all_prints", True))
+    CLIP_MINUTES = int(_o.get("clip_minutes", 60))
     RECORDINGS_DIR = Path("/media/prusa_recorder")
     RCLONE_CONFIG = Path("/data/rclone.conf")
 SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
@@ -126,6 +132,7 @@ SUPERVISOR_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 WORK_DIR = RECORDINGS_DIR / "_recording_now"
 LAST_OK_DIR = RECORDINGS_DIR / "last_print"
 SAVED_DIR = RECORDINGS_DIR / "saved"
+CLIPS_DIR = RECORDINGS_DIR / "clips_to_upload"
 
 ACTIVE_STATES = {"PRINTING", "PAUSED", "ATTENTION", "BUSY"}
 
@@ -175,8 +182,10 @@ class Printer:
 # ------------------------------- recorder -----------------------------------
 
 class Recorder:
-    def __init__(self, work_dir: Path):
+    def __init__(self, work_dir: Path, segment_seconds=SEGMENT_SECONDS):
         self.work = work_dir
+        self.segment_seconds = segment_seconds
+        self.clip_no = 0
         self.proc = None
         self.last_start = 0.0
         self.ffmpeg_log = RECORDINGS_DIR / "ffmpeg.log"
@@ -192,7 +201,7 @@ class Recorder:
         cmd += [
             "-i", CAMERA_RTSP_URL,
             "-map", "0:v", "-c", "copy",
-            "-f", "segment", "-segment_time", str(SEGMENT_SECONDS),
+            "-f", "segment", "-segment_time", str(self.segment_seconds),
             "-segment_format", "mpegts", "-reset_timestamps", "1",
             str(self.work / f"seg_{time.strftime('%Y%m%d_%H%M%S')}_%05d.ts"),
         ]
@@ -232,7 +241,7 @@ class Recorder:
     def prune(self):
         if KEEP_MINUTES <= 0:
             return
-        keep = math.ceil(KEEP_MINUTES * 60 / SEGMENT_SECONDS) + 1
+        keep = math.ceil(KEEP_MINUTES * 60 / self.segment_seconds) + 1
         segs = self.segments()
         for p in segs[:-keep]:
             p.unlink(missing_ok=True)
@@ -259,6 +268,31 @@ class Recorder:
             shutil.move(str(p), folder / p.name)
         log.warning("Could not join the video, kept the pieces in %s", folder)
         return folder
+
+    def ship_clips(self, folder: Path, started, all_of_them=False, last_suffix=""):
+        """Turn finished pieces into .mp4 clips in `folder` (for upload).
+        Without all_of_them, the piece still being recorded is left alone.
+        Returns how many clips were made."""
+        segs = self.segments()
+        if not all_of_them:
+            segs = segs[:-1]
+        folder.mkdir(parents=True, exist_ok=True)
+        for i, seg in enumerate(segs):
+            self.clip_no += 1
+            start = started + datetime.timedelta(seconds=(self.clip_no - 1) * self.segment_seconds)
+            name = f"{self.clip_no:02d} - {start:%H.%M}"
+            if all_of_them and i == len(segs) - 1 and last_suffix:
+                name += f" - {last_suffix}"
+            tmp = self.work / "clip_tmp.mp4"
+            cmd = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin", "-i", str(seg),
+                   "-c", "copy", "-movflags", "+faststart", str(tmp)]
+            if subprocess.run(cmd).returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+                shutil.move(str(tmp), folder / f"{name}.mp4")
+                seg.unlink(missing_ok=True)
+            else:
+                shutil.move(str(seg), folder / f"{name}.ts")   # plays in VLC
+            log.info("Clip ready for Google Drive: %s/%s", folder.name, name)
+        return len(segs)
 
     def clear(self):
         if self.work.exists():
@@ -311,11 +345,12 @@ class DriveUploader(threading.Thread):
     until rclone has confirmed the file is on Google Drive."""
 
     RETRY_SECONDS = 600
-    MIN_AGE = "2m"       # skip files that are still being written
+    AGE_SECONDS = 120    # skip files that are still being written
 
-    def __init__(self, folder: Path, remote: str = "gdrive"):
+    def __init__(self, folder: Path, remote: str = "gdrive", clips: Path = None):
         super().__init__(daemon=True, name="drive-upload")
         self.folder = folder
+        self.clips = clips
         self.dest = f"{remote}:{GDRIVE_FOLDER}"
         self.wake = threading.Event()
         # With "keep local copy" the files stay here, so remember what was sent.
@@ -355,36 +390,51 @@ class DriveUploader(threading.Thread):
     def trigger(self):
         self.wake.set()
 
-    def pending(self):
-        if not self.folder.exists():
+    def pending(self, folder=None):
+        folder = folder or self.folder
+        if not folder.exists():
             return []
-        cutoff = time.time() - 120
+        cutoff = time.time() - self.AGE_SECONDS
         done = set(self.done_list.read_text().splitlines()) if self.done_list.exists() else set()
-        return sorted(p.name for p in self.folder.iterdir()
-                      if p.stat().st_mtime < cutoff and p.name not in done)
+        prefix = "" if folder == self.folder else folder.name + "/"
+        if folder == self.folder:   # whole videos, or folders of pieces
+            items = [p for p in folder.iterdir() if p.stat().st_mtime < cutoff]
+        else:                       # clips inside a folder per print
+            items = [p for p in folder.rglob("*") if p.is_file() and p.stat().st_mtime < cutoff]
+        names = [prefix + p.relative_to(folder).as_posix() for p in items]
+        return sorted(n for n in names if n not in done)
 
     def upload_once(self):
-        before = self.pending()
+        self._upload(self.folder, announce=True)
+        if self.clips:
+            self._upload(self.clips, announce=False)
+
+    def _upload(self, folder, announce):
+        before = self.pending(folder)
         if not before:
             return
         verb = "copy" if GDRIVE_KEEP_LOCAL_COPY else "move"
-        cmd = [RCLONE, verb, str(self.folder), self.dest, "--config", str(RCLONE_CONFIG),
-               "--min-age", self.MIN_AGE, "--retries", "3", "--low-level-retries", "10",
+        cmd = [RCLONE, verb, str(folder), self.dest, "--config", str(RCLONE_CONFIG),
+               "--min-age", f"{self.AGE_SECONDS}s", "--retries", "3", "--low-level-retries", "10",
                "--log-level", "ERROR"]
         if verb == "move":
             cmd.append("--delete-empty-src-dirs")
-        log.info("Uploading %d saved video(s) to Google Drive...", len(before))
+        log.info("Uploading %d video(s) to Google Drive...", len(before))
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             log.warning("Google Drive upload failed, will try again in %d min: %s",
                         self.RETRY_SECONDS // 60, (r.stderr or "").strip()[-500:])
             return
         if verb == "move":
-            self.folder.mkdir(parents=True, exist_ok=True)   # rclone may remove the empty folder
+            folder.mkdir(parents=True, exist_ok=True)   # rclone may remove the empty folder
         else:
             with open(self.done_list, "a") as f:
                 f.write("".join(n + "\n" for n in before))
-        notify(f"Uploaded to Google Drive ({GDRIVE_FOLDER}): " + ", ".join(before))
+        if announce:
+            notify(f"Uploaded to Google Drive ({GDRIVE_FOLDER}): " + ", ".join(before))
+        else:
+            log.info("On Google Drive (%s): %s", GDRIVE_FOLDER,
+                     ", ".join(n.split("/", 1)[-1] for n in before))
 
     def run(self):
         log.info("Google Drive upload is on (folder: %s)", GDRIVE_FOLDER)
@@ -392,7 +442,7 @@ class DriveUploader(threading.Thread):
             woke = self.wake.wait(self.RETRY_SECONDS)
             self.wake.clear()
             if woke:
-                time.sleep(130)   # let the new video pass the 2-minute age check
+                time.sleep(self.AGE_SECONDS + 10)   # let the new video pass the age check
             try:
                 self.upload_once()
             except Exception as e:
@@ -408,12 +458,18 @@ def main():
         d.mkdir(parents=True, exist_ok=True)
 
     printer = Printer()
-    rec = Recorder(WORK_DIR)
     uploader = None
     if DriveUploader.setup():
-        uploader = DriveUploader(SAVED_DIR)
+        uploader = DriveUploader(SAVED_DIR, clips=CLIPS_DIR if GDRIVE_ALL_PRINTS else None)
         uploader.start()
         uploader.trigger()   # send anything left over from before
+    clip_mode = bool(uploader and GDRIVE_ALL_PRINTS)
+    if GDRIVE_ALL_PRINTS and not uploader:
+        log.info("Every print to Google Drive is on, but Google Drive is not set up: "
+                 "only failed / stopped prints are saved here.")
+    if clip_mode:
+        log.info("Every print goes to Google Drive in %d-minute clips", CLIP_MINUTES)
+    rec = Recorder(WORK_DIR, CLIP_MINUTES * 60 if clip_mode else SEGMENT_SECONDS)
     if CREATE_DASHBOARD and SUPERVISOR_TOKEN:
         try:
             from printer_dashboard import DashboardThread
@@ -435,15 +491,27 @@ def main():
         job = printer.job_name()
         started = datetime.datetime.now()
         flagged = None
+        rec.clip_no = 0
         rec.start()
         recording = True
         log.info("Print started: %s", job or "(unknown file)")
+
+    def print_folder():
+        return CLIPS_DIR / f"{safe(job)} - {started:%Y-%m-%d %H.%M}"
 
     def finish(reason, save):
         nonlocal recording
         rec.stop()
         base = f"{started:%Y-%m-%d_%H-%M}_{safe(job)}"
-        if save:
+        if clip_mode:
+            rec.ship_clips(print_folder(), started, all_of_them=True, last_suffix=reason if save else "")
+            uploader.trigger()
+            if save:
+                notify(f"Print problem ({reason}): {job}. The video goes to Google Drive: "
+                       f"{GDRIVE_FOLDER}/{print_folder().name}")
+            else:
+                log.info("Print finished OK. Last clip goes to Google Drive.")
+        elif save:
             out = rec.export(SAVED_DIR / f"{base}_{reason}.mp4")
             if out:
                 notify(f"Print problem ({reason}): {job}. Video saved: {out}")
@@ -503,7 +571,11 @@ def main():
                     finish(flagged or "OK", save=bool(flagged))
                 elif state in ACTIVE_STATES:
                     rec.keep_alive()
-                    rec.prune()
+                    if clip_mode:
+                        if rec.ship_clips(print_folder(), started):
+                            uploader.trigger()
+                    else:
+                        rec.prune()
                 else:  # IDLE / READY without FINISHED -> something odd happened
                     finish("ENDED_UNEXPECTEDLY", save=True)
 

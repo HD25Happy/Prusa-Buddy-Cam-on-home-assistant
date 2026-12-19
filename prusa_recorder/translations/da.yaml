@@ -47,3 +47,9 @@ configuration:
   gdrive_keep_local_copy:
     name: Behold en kopi på Home Assistant
     description: Slået fra sletter videoen fra Home Assistant, når den er på Google Drive. Slået til beholder den begge steder.
+  gdrive_all_prints:
+    name: Send alle print til Google Drive
+    description: Slået til sendes hvert print til Google Drive fra start til slut som klip (se kliplængde) i en mappe med printets navn og starttid. Hvert klip uploades, så snart det er færdigt. Slået fra sendes kun print, der fejler eller stoppes.
+  clip_minutes:
+    name: Kliplængde i minutter
+    description: Hvor langt hvert klip er, når alle print sendes til Google Drive. 60 = klip på 1 time.
