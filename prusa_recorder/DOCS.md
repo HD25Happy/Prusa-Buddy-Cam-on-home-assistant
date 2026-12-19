@@ -34,7 +34,9 @@ When a print fails or is stopped, the saved video is uploaded to Google Drive an
 To connect your Google account:
 
 1. On your PC, download rclone from https://rclone.org/downloads/ and unzip it.
-2. Open a terminal in that folder and run `rclone authorize "drive"`. A browser opens. Log in to Google and allow access.
+2. Open a terminal in that folder and run the command below. A browser opens. Log in to Google and allow access.
+   - Windows (PowerShell): `.\rclone authorize "drive"`
+   - Mac or Linux: `./rclone authorize "drive"`
 3. The terminal prints a line that starts with `{"access_token":`. Copy that whole line, from `{` to `}`.
 4. Paste it into `gdrive_token` in the app's Configuration tab, save, and restart the app.
 

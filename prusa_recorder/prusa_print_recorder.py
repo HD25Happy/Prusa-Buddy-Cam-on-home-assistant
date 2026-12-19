@@ -325,7 +325,7 @@ class DriveUploader(threading.Thread):
                 raise ValueError("no refresh_token in it")
         except Exception as e:
             log.error("The Google Drive token is not valid (%s). Paste the whole {...} line "
-                      "that `rclone authorize \"drive\"` printed.", e)
+                      "that `.\\rclone authorize \"drive\"` printed.", e)
             return False
         RCLONE_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         old = RCLONE_CONFIG.read_text() if RCLONE_CONFIG.exists() else ""
