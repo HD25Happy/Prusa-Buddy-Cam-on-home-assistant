@@ -1,0 +1,43 @@
+configuration:
+  printer_ip:
+    name: Printer IP address
+    description: The printer's IP address. Find it on the printer under Settings → Network, for example 192.168.1.50.
+  prusalink_user:
+    name: PrusaLink user
+    description: Normally "maker". Leave it as it is.
+  prusalink_password:
+    name: PrusaLink password
+    description: Shown on the printer under Settings → Network → PrusaLink.
+  prusalink_api_key:
+    name: PrusaLink API key (optional)
+    description: Only for older firmware that uses an API key instead of a password. Leave empty otherwise.
+  camera_rtsp_url:
+    name: Camera RTSP address
+    description: rtsp://CAMERA-IP/live. Turn on RTSP first in the Prusa app → printer → Camera → cogwheel → "RTSP stream on local network".
+  keep_minutes:
+    name: Minutes of video to keep
+    description: How many minutes before a problem to keep. 0 keeps the whole print, which can fill the disk on long prints.
+  post_roll_seconds:
+    name: Seconds to keep recording after a problem
+    description: How long to keep recording after the print stops or fails.
+  notify_service:
+    name: Phone notification service (optional)
+    description: Your phone in the Home Assistant app, for example mobile_app_your_phone. Leave empty to only get notifications in Home Assistant.
+  ntfy_topic:
+    name: ntfy topic (optional)
+    description: A topic name from the free ntfy app, for alerts outside Home Assistant. Leave empty if you don't use ntfy.
+  gdrive_token:
+    name: Google Drive token (optional)
+    description: Turns on upload to Google Drive. Paste the whole {"access_token":...} line that rclone authorize "drive" printed. Leave empty to not upload.
+  gdrive_client_id:
+    name: Google client ID (optional)
+    description: Only if you made your own Google login for rclone. The same Client ID you gave to rclone authorize.
+  gdrive_client_secret:
+    name: Google client secret (optional)
+    description: Only if you made your own Google login for rclone. The Client secret that goes with the client ID.
+  gdrive_folder:
+    name: Google Drive folder
+    description: The folder on Google Drive the videos go into. It is created if it doesn't exist.
+  gdrive_keep_local_copy:
+    name: Keep a copy on Home Assistant
+    description: Off deletes the video from Home Assistant once it is on Google Drive. On keeps it in both places.

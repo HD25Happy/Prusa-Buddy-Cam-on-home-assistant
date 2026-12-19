@@ -1,0 +1,43 @@
+configuration:
+  printer_ip:
+    name: Printerens IP-adresse
+    description: Printerens IP-adresse. Du finder den på printeren under Settings → Network, for eksempel 192.168.1.50.
+  prusalink_user:
+    name: PrusaLink-bruger
+    description: Normalt "maker". Lad den stå.
+  prusalink_password:
+    name: PrusaLink-adgangskode
+    description: Står på printeren under Settings → Network → PrusaLink.
+  prusalink_api_key:
+    name: PrusaLink API-nøgle (valgfri)
+    description: Kun til ældre firmware, der bruger en API-nøgle i stedet for adgangskode. Ellers lad den være tom.
+  camera_rtsp_url:
+    name: Kameraets RTSP-adresse
+    description: rtsp://KAMERA-IP/live. Slå først RTSP til i Prusa-appen → printer → Camera → tandhjulet → "RTSP stream on local network".
+  keep_minutes:
+    name: Minutter video der gemmes
+    description: Hvor mange minutter før et problem der gemmes. 0 gemmer hele printet, hvilket kan fylde disken ved lange print.
+  post_roll_seconds:
+    name: Sekunder der optages efter et problem
+    description: Hvor længe der optages videre, efter printet stopper eller fejler.
+  notify_service:
+    name: Notifikation til telefon (valgfri)
+    description: Din telefon i Home Assistant-appen, for eksempel mobile_app_din_telefon. Lad den være tom for kun at få beskeder i Home Assistant.
+  ntfy_topic:
+    name: ntfy-emne (valgfri)
+    description: Et emnenavn fra den gratis ntfy-app til beskeder uden for Home Assistant. Lad den være tom, hvis du ikke bruger ntfy.
+  gdrive_token:
+    name: Google Drive-token (valgfri)
+    description: Slår upload til Google Drive til. Indsæt hele linjen {"access_token":...} som rclone authorize "drive" skrev. Lad den være tom for ikke at uploade.
+  gdrive_client_id:
+    name: Google client ID (valgfri)
+    description: Kun hvis du har lavet dit eget Google-login til rclone. Det samme Client ID, som du gav til rclone authorize.
+  gdrive_client_secret:
+    name: Google client secret (valgfri)
+    description: Kun hvis du har lavet dit eget Google-login til rclone. Den Client secret, der hører til dit client ID.
+  gdrive_folder:
+    name: Mappe på Google Drive
+    description: Mappen på Google Drive, som videoerne lægges i. Den bliver oprettet, hvis den ikke findes.
+  gdrive_keep_local_copy:
+    name: Behold en kopi på Home Assistant
+    description: Slået fra sletter videoen fra Home Assistant, når den er på Google Drive. Slået til beholder den begge steder.

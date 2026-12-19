@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.1
+- Help text for every setting on the Configuration tab (English and Danish).
+
 ## 1.2.0
 - Google Drive: support your own Google client ID and secret (`gdrive_client_id`, `gdrive_client_secret`).
 

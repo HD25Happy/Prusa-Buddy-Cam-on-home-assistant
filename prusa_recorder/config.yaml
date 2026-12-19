@@ -1,5 +1,5 @@
 name: Prusa Print Recorder
-version: "1.2.0"
+version: "1.2.1"
 slug: prusa_recorder
 description: Records the Buddy3D camera during prints and keeps the video when a print fails or is stopped.
 arch:
